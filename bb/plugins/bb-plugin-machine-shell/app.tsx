@@ -1,0 +1,269 @@
+// bb-plugin-machine-shell — frontend entry.
+//
+// A "Machines" sidebar page that lists every bb machine and opens a shell on
+// one in the page's side panel. Everything goes through useSdk(), which runs
+// with the signed-in user's own authority.
+import { useCallback, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  definePluginApp,
+  useBbNavigate,
+  useSdk,
+} from "@get-bb/plugin-sdk/app";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+
+type Sdk = ReturnType<typeof useSdk>;
+type Host = Awaited<ReturnType<Sdk["hosts"]["list"]>>[number];
+type Terminal = Awaited<
+  ReturnType<Sdk["terminals"]["list"]>
+>["sessions"][number];
+
+const REFRESH_MS = 10_000;
+
+function message(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Machines plus their live shells, refreshed on an interval and on demand. */
+function useMachines() {
+  const sdk = useSdk();
+  const [hosts, setHosts] = useState<Host[] | null>(null);
+  const [shells, setShells] = useState<Record<string, Terminal[]>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const refetch = useCallback(async () => {
+    try {
+      const all = (await sdk.hosts.list()).filter(
+        (host) => host.lifecycle.phase !== "destroyed",
+      );
+      all.sort(
+        (a, b) =>
+          Number(b.status === "connected") - Number(a.status === "connected") ||
+          a.name.localeCompare(b.name),
+      );
+      const entries = await Promise.all(
+        all
+          .filter((host) => host.status === "connected")
+          .map(async (host) => {
+            try {
+              const { sessions } = await sdk.terminals.list({
+                scope: { kind: "host_path", hostId: host.id },
+              });
+              return [
+                host.id,
+                sessions.filter((s) => s.status === "running" || s.status === "starting"),
+              ] as const;
+            } catch {
+              return [host.id, []] as const;
+            }
+          }),
+      );
+      setHosts(all);
+      setShells(Object.fromEntries(entries));
+      setError(null);
+    } catch (cause) {
+      setError(message(cause));
+    }
+  }, [sdk]);
+
+  useEffect(() => {
+    void refetch();
+    const timer = setInterval(() => void refetch(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refetch]);
+
+  return { sdk, hosts, shells, error, setError, refetch };
+}
+
+function StatusDot({ host }: { host: Host }) {
+  const connected = host.status === "connected";
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-block size-2 shrink-0 rounded-full",
+        connected ? "bg-emerald-500" : "bg-muted-foreground/40",
+      )}
+    />
+  );
+}
+
+function hostState(host: Host): string {
+  if (host.lifecycle.phase !== "active") return host.lifecycle.phase;
+  return host.status;
+}
+
+function MachineRow({
+  host,
+  shells,
+  cwd,
+  busy,
+  onOpen,
+  onShow,
+}: {
+  host: Host;
+  shells: Terminal[];
+  cwd: string;
+  busy: boolean;
+  onOpen: () => void;
+  onShow: (terminal: Terminal) => void;
+}) {
+  const connected = host.status === "connected";
+  return (
+    <li className="py-3 text-sm">
+      <div className="flex items-center gap-3">
+        <StatusDot host={host} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{host.name}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {hostState(host)} · {host.type}
+            <span className="hidden font-mono sm:inline"> · {host.id}</span>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          disabled={!connected || busy}
+          onClick={onOpen}
+          aria-label={
+            connected
+              ? `Open a shell on ${host.name}${cwd ? ` in ${cwd}` : ""}`
+              : `${host.name} is not connected`
+          }
+        >
+          <Icon name="Terminal" className="size-4" />
+          {busy ? "Opening…" : "Open shell"}
+        </Button>
+      </div>
+      {shells.length > 0 ? (
+        <ul className="mt-2 space-y-1 pl-5">
+          {shells.map((terminal) => (
+            <li key={terminal.id} className="flex items-center gap-2">
+              <Icon name="ComputerTerminal01" className="size-3.5 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-xs">
+                {terminal.title}
+                <span className="font-mono text-muted-foreground">
+                  {" "}
+                  {terminal.initialCwd}
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => onShow(terminal)}
+              >
+                Show
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function EmptyState({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="status"
+      className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground"
+    >
+      {children}
+    </div>
+  );
+}
+
+function MachinesPage() {
+  const { sdk, hosts, shells, error, setError, refetch } = useMachines();
+  const navigate = useBbNavigate();
+  const [cwd, setCwd] = useState("");
+  const [opening, setOpening] = useState<string | null>(null);
+
+  const show = useCallback(
+    async (terminalId: string) => {
+      const shown = await navigate.experimental_openTerminal({ terminalId });
+      if (!shown) setError("bb could not show that shell; it may have exited.");
+    },
+    [navigate, setError],
+  );
+
+  const open = async (host: Host) => {
+    if (opening !== null) return;
+    setOpening(host.id);
+    try {
+      const terminal = await sdk.terminals.create({
+        cols: 120,
+        rows: 32,
+        scope: {
+          kind: "host_path",
+          hostId: host.id,
+          cwd: cwd.trim() === "" ? null : cwd.trim(),
+        },
+        start: { mode: "shell" },
+        title: `${host.name} shell`,
+      });
+      await show(terminal.id);
+      void refetch();
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  return (
+    <div className="h-full min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto box-border w-full max-w-3xl space-y-4 p-4 md:p-5">
+        <div className="flex items-center gap-2">
+          <Input
+            value={cwd}
+            onChange={(event) => setCwd(event.target.value)}
+            placeholder="Start directory (default: home)"
+            aria-label="Start directory"
+            className="font-mono"
+          />
+          <Button variant="ghost" onClick={() => void refetch()}>
+            Refresh
+          </Button>
+        </div>
+        {error === null ? null : (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {hosts === null ? (
+          <EmptyState>Loading machines…</EmptyState>
+        ) : hosts.length === 0 ? (
+          <EmptyState>No machines are enrolled in bb yet.</EmptyState>
+        ) : (
+          <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card px-4">
+            {hosts.map((host) => (
+              <MachineRow
+                key={host.id}
+                host={host}
+                shells={shells[host.id] ?? []}
+                cwd={cwd.trim()}
+                busy={opening === host.id}
+                onOpen={() => void open(host)}
+                onShow={(terminal) => void show(terminal.id)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default definePluginApp((app) => {
+  app.slots.navPanel({
+    id: "machines",
+    title: "Machines",
+    icon: "Terminal",
+    path: "machines",
+    component: MachinesPage,
+  });
+});
