@@ -328,10 +328,94 @@ function disableTerminalSuggestions(): () => void {
   };
 }
 
+// xterm.js swallows touches on a terminal: its gesture listener sits on
+// document and calls preventDefault() and stopPropagation() on touchmove and
+// touchend. bb's swipes (swipe right to close the side panel, then to open
+// the sidebar) track touchmove and touchend on window, after document. They
+// give up when a move arrives already cancelled, and when touchend never
+// arrives they stay stuck mid-swipe, so later swipes anywhere do nothing.
+// For a touch that starts on a terminal, turn those two calls into no-ops for
+// xterm: on moves until the gesture turns out to be vertical (thresholds match
+// bb's swipe), and stopPropagation on the final touchend/touchcancel. The real
+// methods come back before the event reaches window, so bb can still claim it.
+const TERMINAL_SCREEN = ".xterm-screen";
+const SWIPE_SLOP = 12;
+
+type Patchable = { preventDefault?: unknown; stopPropagation?: unknown };
+
+function letSwipesThroughTerminals(): () => void {
+  let gesture: { id: number; x: number; y: number; vertical: boolean } | null = null;
+  const noop = () => undefined;
+  const neutralize = (event: Event, names: (keyof Patchable)[]) => {
+    for (const name of names) {
+      Object.defineProperty(event, name, { value: noop, configurable: true });
+    }
+  };
+  // Deleting the own properties exposes the real prototype methods again.
+  const restore = (event: Event) => {
+    delete (event as Patchable).preventDefault;
+    delete (event as Patchable).stopPropagation;
+  };
+  const finish = (event: Event) => {
+    restore(event);
+    reset();
+  };
+  const reset = () => {
+    gesture = null;
+    document.removeEventListener("touchmove", restore);
+    document.removeEventListener("touchend", finish);
+    document.removeEventListener("touchcancel", finish);
+  };
+
+  const onStart = (event: TouchEvent) => {
+    reset();
+    const touch = event.touches.item(0);
+    if (event.touches.length !== 1 || touch === null) return;
+    if (!(event.target instanceof Element) || !event.target.closest(TERMINAL_SCREEN)) return;
+    gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, vertical: false };
+    // Added now, long after xterm's, so these run after its document listener.
+    document.addEventListener("touchmove", restore);
+    document.addEventListener("touchend", finish);
+    document.addEventListener("touchcancel", finish);
+  };
+  const onMove = (event: TouchEvent) => {
+    if (gesture === null || gesture.vertical) return;
+    const touch = Array.from(event.touches).find((t) => t.identifier === gesture?.id);
+    if (touch === undefined) return;
+    const dx = Math.abs(touch.clientX - gesture.x);
+    const dy = Math.abs(touch.clientY - gesture.y);
+    if (dy > SWIPE_SLOP && dy > dx * 1.15) {
+      gesture.vertical = true;
+      return;
+    }
+    neutralize(event, ["preventDefault", "stopPropagation"]);
+  };
+  const onEnd = (event: TouchEvent) => {
+    if (gesture !== null) neutralize(event, ["stopPropagation"]);
+  };
+
+  const capture = { capture: true, passive: true } as const;
+  document.addEventListener("touchstart", onStart, capture);
+  document.addEventListener("touchmove", onMove, capture);
+  document.addEventListener("touchend", onEnd, capture);
+  document.addEventListener("touchcancel", onEnd, capture);
+  return () => {
+    reset();
+    document.removeEventListener("touchstart", onStart, capture);
+    document.removeEventListener("touchmove", onMove, capture);
+    document.removeEventListener("touchend", onEnd, capture);
+    document.removeEventListener("touchcancel", onEnd, capture);
+  };
+}
+
 export default definePluginApp((app) => {
   app.contentScripts.register({
     id: "terminal-no-suggestions",
     mount: () => disableTerminalSuggestions(),
+  });
+  app.contentScripts.register({
+    id: "terminal-swipe-through",
+    mount: () => letSwipesThroughTerminals(),
   });
   app.slots.navPanel({
     id: "machines",
