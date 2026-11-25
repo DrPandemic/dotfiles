@@ -258,7 +258,64 @@ function MachinesPage() {
   );
 }
 
+// xterm.js turns off autocorrect, autocapitalize and spellcheck on its hidden
+// input but leaves autocomplete on, so phone keyboards keep offering
+// suggestions in the shell. Set autocomplete="off" on every terminal input
+// bb mounts, and put back the previous value when the plugin unloads.
+const TERMINAL_INPUT = "textarea.xterm-helper-textarea";
+const NO_SUGGESTIONS: Record<string, string> = {
+  autocomplete: "off",
+  autocorrect: "off",
+  autocapitalize: "off",
+  spellcheck: "false",
+};
+
+function disableTerminalSuggestions(): () => void {
+  const touched = new Map<HTMLTextAreaElement, Record<string, string | null>>();
+  const patch = (input: HTMLTextAreaElement) => {
+    if (touched.has(input)) return;
+    const previous: Record<string, string | null> = {};
+    for (const [name, value] of Object.entries(NO_SUGGESTIONS)) {
+      previous[name] = input.getAttribute(name);
+      input.setAttribute(name, value);
+    }
+    touched.set(input, previous);
+  };
+  const scan = (root: ParentNode) => {
+    if (root instanceof HTMLTextAreaElement && root.matches(TERMINAL_INPUT)) {
+      patch(root);
+    }
+    root.querySelectorAll<HTMLTextAreaElement>(TERMINAL_INPUT).forEach(patch);
+  };
+  scan(document);
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      record.addedNodes.forEach((node) => {
+        if (node instanceof Element) scan(node);
+      });
+    }
+    for (const input of touched.keys()) {
+      if (!input.isConnected) touched.delete(input);
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    observer.disconnect();
+    for (const [input, previous] of touched) {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === null) input.removeAttribute(name);
+        else input.setAttribute(name, value);
+      }
+    }
+    touched.clear();
+  };
+}
+
 export default definePluginApp((app) => {
+  app.contentScripts.register({
+    id: "terminal-no-suggestions",
+    mount: () => disableTerminalSuggestions(),
+  });
   app.slots.navPanel({
     id: "machines",
     title: "Machines",
