@@ -260,8 +260,13 @@ function MachinesPage() {
 
 // xterm.js turns off autocorrect, autocapitalize and spellcheck on its hidden
 // input but leaves autocomplete on, so phone keyboards keep offering
-// suggestions in the shell. Set autocomplete="off" on every terminal input
-// bb mounts, and put back the previous value when the plugin unloads.
+// suggestions in the shell. autocomplete="off" makes Android's WebView send
+// the keyboard NO_SUGGESTIONS, but only if the attribute is there when the
+// input gains focus: the page re-sends a field's flags to the keyboard on a
+// focus change, not on an attribute change. bb focuses the input in the same
+// step that creates it, before a MutationObserver could run, so the attributes
+// go on inside focus() itself. The observer covers inputs focused some other
+// way. Both are undone when the plugin unloads.
 const TERMINAL_INPUT = "textarea.xterm-helper-textarea";
 const NO_SUGGESTIONS: Record<string, string> = {
   autocomplete: "off",
@@ -281,6 +286,15 @@ function disableTerminalSuggestions(): () => void {
     }
     touched.set(input, previous);
   };
+
+  const proto = HTMLTextAreaElement.prototype;
+  const originalFocus = proto.focus;
+  const patchedFocus = function (this: HTMLTextAreaElement, options?: FocusOptions) {
+    if (this.matches(TERMINAL_INPUT)) patch(this);
+    return originalFocus.call(this, options);
+  };
+  proto.focus = patchedFocus;
+
   const scan = (root: ParentNode) => {
     if (root instanceof HTMLTextAreaElement && root.matches(TERMINAL_INPUT)) {
       patch(root);
@@ -299,8 +313,11 @@ function disableTerminalSuggestions(): () => void {
     }
   });
   observer.observe(document.body, { childList: true, subtree: true });
+
   return () => {
     observer.disconnect();
+    // Leave a later wrapper from someone else in place rather than drop it.
+    if (proto.focus === patchedFocus) proto.focus = originalFocus;
     for (const [input, previous] of touched) {
       for (const [name, value] of Object.entries(previous)) {
         if (value === null) input.removeAttribute(name);
