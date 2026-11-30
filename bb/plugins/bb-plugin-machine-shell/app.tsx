@@ -408,6 +408,168 @@ function letSwipesThroughTerminals(): () => void {
   };
 }
 
+// xterm.js only selects text with a mouse, and bb's terminal menu offers Copy
+// only when there is a selection, so on a phone nothing can be copied. Turn a
+// long press on a terminal into the mouse input xterm understands: a double
+// click (selects the word under the finger), mouse moves while the finger
+// drags (extends by words), and a mouse up on release. Then open bb's terminal
+// menu, which now lists Copy. While selecting, the touch is kept from
+// everything else: scrolling, bb's swipes, and the long-press menu that would
+// otherwise open mid-drag.
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP = 10;
+
+function selectTextByLongPress(): () => void {
+  type Press = {
+    id: number;
+    target: Element;
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    timer: number | null;
+    selecting: boolean;
+    forceSelection: boolean;
+  };
+  let press: Press | null = null;
+  let syntheticMenu = false;
+
+  const mouse = (type: string, target: EventTarget, p: Press, detail: number) => {
+    target.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: p.lastX,
+        clientY: p.lastY,
+        screenX: p.lastX,
+        screenY: p.lastY,
+        button: 0,
+        buttons: type === "mouseup" ? 0 : 1,
+        detail,
+        // In mouse-reporting mode (vim, tmux) xterm sends mouse input to the
+        // app; shift makes it select instead. Outside it, shift would mean
+        // "extend the previous selection", so only set it when needed.
+        shiftKey: p.forceSelection,
+      }),
+    );
+  };
+  const touchFor = (event: TouchEvent, id: number) =>
+    Array.from(event.changedTouches).find((t) => t.identifier === id) ??
+    Array.from(event.touches).find((t) => t.identifier === id);
+
+  const clear = () => {
+    if (press?.timer != null) window.clearTimeout(press.timer);
+    press = null;
+  };
+
+  const beginSelecting = () => {
+    const p = press;
+    if (p === null) return;
+    p.timer = null;
+    p.selecting = true;
+    // Reset what already started tracking this touch: bb's side-panel swipe
+    // and its terminal tap handling (touchcancel), and the long-press menu
+    // timer of bb's context menu (pointercancel).
+    const touch = new Touch({ identifier: p.id, target: p.target, clientX: p.lastX, clientY: p.lastY });
+    p.target.dispatchEvent(
+      new TouchEvent("touchcancel", { bubbles: true, cancelable: false, changedTouches: [touch], touches: [] }),
+    );
+    p.target.dispatchEvent(
+      new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", isPrimary: true }),
+    );
+    mouse("mousedown", p.target, p, 2);
+    navigator.vibrate?.(10);
+  };
+
+  // Our own synthetic events (untrusted) must not drive or end the gesture.
+  const onStart = (event: TouchEvent) => {
+    if (!event.isTrusted) return;
+    clear();
+    const touch = event.touches.item(0);
+    if (event.touches.length !== 1 || touch === null) return;
+    if (!(event.target instanceof Element) || !event.target.closest(TERMINAL_SCREEN)) return;
+    const xterm = event.target.closest(".xterm");
+    press = {
+      id: touch.identifier,
+      target: event.target,
+      x: touch.clientX,
+      y: touch.clientY,
+      lastX: touch.clientX,
+      lastY: touch.clientY,
+      timer: window.setTimeout(beginSelecting, LONG_PRESS_MS),
+      selecting: false,
+      forceSelection: xterm?.classList.contains("enable-mouse-events") ?? false,
+    };
+  };
+  const onMove = (event: TouchEvent) => {
+    if (press === null || !event.isTrusted) return;
+    const touch = touchFor(event, press.id);
+    if (touch === undefined) return;
+    press.lastX = touch.clientX;
+    press.lastY = touch.clientY;
+    if (!press.selecting) {
+      const moved = Math.hypot(touch.clientX - press.x, touch.clientY - press.y);
+      if (moved > LONG_PRESS_SLOP) clear();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    mouse("mousemove", document, press, 0);
+  };
+  const onEnd = (event: TouchEvent) => {
+    const p = press;
+    if (p === null || !event.isTrusted || touchFor(event, p.id) === undefined) return;
+    clear();
+    if (!p.selecting) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "touchcancel") {
+      mouse("mouseup", document, p, 0);
+      return;
+    }
+    mouse("mouseup", document, p, 0);
+    syntheticMenu = true;
+    try {
+      p.target.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          clientX: p.lastX,
+          clientY: p.lastY,
+          button: 2,
+        }),
+      );
+    } finally {
+      syntheticMenu = false;
+    }
+  };
+  const onContextMenu = (event: Event) => {
+    // The phone's own long-press menu fires mid-gesture; only ours gets through.
+    if (press !== null && !syntheticMenu) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  };
+
+  const passive = { capture: true, passive: true } as const;
+  const active = { capture: true, passive: false } as const;
+  window.addEventListener("touchstart", onStart, passive);
+  window.addEventListener("touchmove", onMove, active);
+  window.addEventListener("touchend", onEnd, active);
+  window.addEventListener("touchcancel", onEnd, active);
+  window.addEventListener("contextmenu", onContextMenu, active);
+  return () => {
+    clear();
+    window.removeEventListener("touchstart", onStart, passive);
+    window.removeEventListener("touchmove", onMove, active);
+    window.removeEventListener("touchend", onEnd, active);
+    window.removeEventListener("touchcancel", onEnd, active);
+    window.removeEventListener("contextmenu", onContextMenu, active);
+  };
+}
+
 export default definePluginApp((app) => {
   app.contentScripts.register({
     id: "terminal-no-suggestions",
@@ -416,6 +578,10 @@ export default definePluginApp((app) => {
   app.contentScripts.register({
     id: "terminal-swipe-through",
     mount: () => letSwipesThroughTerminals(),
+  });
+  app.contentScripts.register({
+    id: "terminal-touch-select",
+    mount: () => selectTextByLongPress(),
   });
   app.slots.navPanel({
     id: "machines",
