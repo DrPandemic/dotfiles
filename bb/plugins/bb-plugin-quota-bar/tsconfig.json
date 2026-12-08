@@ -17,6 +17,10 @@
   },
   "include": [
     "server.ts",
+    "host.ts",
+    "contract.ts",
+    "pricing.ts",
+    "rpc.ts",
     "app.tsx"
   ]
 }
