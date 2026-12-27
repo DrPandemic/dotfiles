@@ -58,4 +58,46 @@ Column {
         font.pixelSize: 13
         text: Theme.pango(root.kb.drain ?? "")
     }
+
+    Title {
+        width: parent.width
+        visible: Stats.mice.length > 0
+        text: "Mouse battery"
+    }
+
+    Repeater {
+        model: Stats.mice
+
+        Meter {
+            required property var modelData
+
+            width: parent.width
+            label: modelData.name + (modelData.charging ? " ⚡" : "")
+            labelWidth: 130
+            value: modelData.level / 100
+            valueText: modelData.floor < modelData.level ? modelData.floor + "–" + modelData.level + "%" : modelData.level + "%"
+            barColor: modelData.level <= 20 ? Theme.red : Theme.green
+        }
+    }
+
+    Title {
+        width: parent.width
+        visible: Stats.controllers.length > 0
+        text: "Controller battery"
+    }
+
+    Repeater {
+        model: Stats.controllers
+
+        Meter {
+            required property var modelData
+
+            width: parent.width
+            label: modelData.name + (modelData.charging ? " ⚡" : "")
+            labelWidth: 130
+            value: modelData.level / 100
+            valueText: modelData.level + "%"
+            barColor: modelData.level <= 20 ? Theme.red : Theme.green
+        }
+    }
 }

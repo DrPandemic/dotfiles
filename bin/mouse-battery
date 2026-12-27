@@ -1,0 +1,51 @@
+#!/usr/bin/env ruby
+# Battery of every paired Logitech HID++ device, read from the device itself:
+#   [{"name":"MX Vertical","level":20,"floor":5,"charging":false}, ...]
+#
+# Devices with only the BATTERY_STATUS feature report steps (90/50/20/5): the
+# real charge is between floor and level. UNIFIED_BATTERY reports an exact level.
+
+require 'json'
+
+SW_ID = 0x0A
+TIMEOUT = 1
+
+def call(io, feature, func, params = [])
+  req = [0x11, 0xFF, feature, (func << 4) | SW_ID, *params].pack('C*').ljust(20, "\0")
+  io.syswrite(req)
+  deadline = Time.now + TIMEOUT
+  loop do
+    left = deadline - Time.now
+    return nil if left <= 0 || !IO.select([io], nil, nil, left)
+
+    rep = io.sysread(64).bytes
+    next unless [0x10, 0x11].include?(rep[0])
+    return nil if [0xFF, 0x8F].include?(rep[2]) && rep[3] == feature
+    return rep[4..] if rep[2] == feature && rep[3] == ((func << 4) | SW_ID)
+  end
+end
+
+def feature_index(io, id)
+  idx = call(io, 0x00, 0, [id >> 8, id & 0xFF])&.first
+  idx&.positive? ? idx : nil
+end
+
+def battery(io)
+  if (i = feature_index(io, 0x1004)) && (p = call(io, i, 1))
+    { level: p[0], floor: p[0], charging: [1, 2].include?(p[2]) }
+  elsif (i = feature_index(io, 0x1000)) && (p = call(io, i, 0))
+    { level: p[0], floor: p[1], charging: [1, 2].include?(p[2]) }
+  end
+end
+
+devices = Dir['/sys/class/hidraw/hidraw*'].filter_map do |dir|
+  next unless File.basename(File.readlink("#{dir}/device/driver")) == 'logitech-hidpp-device'
+
+  name = File.read("#{dir}/device/uevent")[/^HID_NAME=(.*)$/, 1].delete_prefix('Logitech ')
+  bat = File.open("/dev/#{File.basename(dir)}", 'r+b') { |io| battery(io) }
+  bat && { name: name, **bat }
+rescue SystemCallError
+  nil
+end
+
+puts devices.to_json

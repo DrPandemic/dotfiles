@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+# Battery of every connected game controller: [{"name":"DualSense Wireless Controller","level":80,"charging":false}, ...]
+
+require 'json'
+
+LEVELS = { 'Full' => 100, 'High' => 80, 'Normal' => 50, 'Low' => 20, 'Critical' => 5 }.freeze
+
+controllers = Dir['/sys/class/power_supply/*'].filter_map do |dir|
+  next if Dir["#{dir}/device/input/input*/js*"].empty?
+
+  props = File.read("#{dir}/uevent").scan(/^POWER_SUPPLY_(\w+)=(.*)$/).to_h
+  level = props['CAPACITY']&.to_i || LEVELS[props['CAPACITY_LEVEL']]
+  next unless level
+
+  name = props['MODEL_NAME'] || File.read("#{dir}/device/uevent")[/^HID_NAME=(.*)$/, 1] || 'Controller'
+  { name: name, level: level, charging: %w[Charging Full].include?(props['STATUS']) }
+rescue SystemCallError
+  nil
+end
+
+puts controllers.to_json

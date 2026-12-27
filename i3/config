@@ -11,6 +11,7 @@ exec hash dbus-update-activation-environment 2>/dev/null && \
 # layer-shell overlay, so it claims org.freedesktop.Notifications but never
 # draws the cards. Restart it now that sway is up (also recovers on reload).
 exec_always --no-startup-id systemctl --user restart hokum.service
+exec --no-startup-id hokum dnd off
 
 # AI
 # AMD GPU environment variables

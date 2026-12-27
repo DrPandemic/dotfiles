@@ -13,6 +13,7 @@ ShellRoot {
     readonly property int settleSecs: 900
     readonly property int minGapSecs: 3600
     readonly property int chargeJump: 3
+    readonly property int drainJump: 2
     readonly property var sides: [
         { key: "L", label: "Left", color: "#5fb3f2" },
         { key: "R", label: "Right", color: "#f2a65f" }
@@ -28,7 +29,7 @@ ShellRoot {
     property int rangeHours: 24
     property string rawText: ""
     property string rollupText: ""
-    property var series: ({ L: [], R: [], gaps: { L: [], R: [] }, first: 0 })
+    property var series: ({ L: [], R: [], gaps: { L: [], R: [] }, latest: {}, first: 0 })
     property real now: Date.now() / 1000
     property real hoverT: -1
 
@@ -41,6 +42,21 @@ ShellRoot {
                 fn(JSON.parse(lines[i]));
             } catch (e) {}
         }
+    }
+
+    // The gauge flickers by a percent around its true level, so a trend only reverses on a larger move.
+    function smoother() {
+        let shown = null;
+        let rising = false;
+        return v => {
+            if (shown === null)
+                shown = v;
+            else if (rising ? v <= shown - drainJump : v >= shown + chargeJump)
+                [rising, shown] = [!rising, v];
+            else
+                shown = rising ? Math.max(shown, v) : Math.min(shown, v);
+            return shown;
+        };
     }
 
     function gapsBetween(segs) {
@@ -92,9 +108,10 @@ ShellRoot {
         parseLines(rawText, r => rows.push(r));
         rows.sort((a, b) => a.t - b.t);
 
-        const out = { first: rows.length ? rows[0].t : now, gaps: {} };
+        const out = { first: rows.length ? rows[0].t : now, gaps: {}, latest: {} };
         for (const side of sides) {
             const segs = [];
+            const smooth = smoother();
             let cur = null;
             let last = null;
             for (const row of rows) {
@@ -109,7 +126,8 @@ ShellRoot {
                 } else {
                     cur.push({ t: row.t, v: cur[cur.length - 1].v });
                 }
-                cur.push({ t: row.t, v: v });
+                cur.push({ t: row.t, v: smooth(v) });
+                out.latest[side.key] = v;
                 last = row;
             }
             if (cur && last && now - last.t < heartbeatSecs)
@@ -170,14 +188,6 @@ ShellRoot {
             return v;
         }
         return null;
-    }
-
-    function latest(key) {
-        const segs = series[key];
-        if (!segs.length)
-            return null;
-        const seg = segs[segs.length - 1];
-        return seg[seg.length - 1].v;
     }
 
     function fmtTime(t) {
@@ -272,7 +282,7 @@ ShellRoot {
                     model: root.sides
                     Text {
                         required property var modelData
-                        readonly property var v: root.latest(modelData.key)
+                        readonly property var v: root.series.latest[modelData.key] ?? null
                         text: modelData.label + " " + (v === null ? "—" : v + "%")
                         color: modelData.color
                         font.pixelSize: 16

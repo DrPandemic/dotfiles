@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+on() {
+  hokum dnd on
+  swaymsg -- input type:pointer accel_profile flat, input type:pointer pointer_accel -0.7 >/dev/null
+}
+
+# Must match the input type:pointer block in i3/config.
+off() {
+  hokum dnd off
+  swaymsg -- input type:pointer accel_profile adaptive, input type:pointer pointer_accel -0.8 >/dev/null
+}
+
+case "${1:-toggle}" in
+  on) on ;;
+  off) off ;;
+  toggle)
+    if hokum dnd --json | grep -q '"dnd":true'; then off; else on; fi
+    ;;
+  *) echo "usage: gaming-mode [on|off|toggle]" >&2; exit 2 ;;
+esac

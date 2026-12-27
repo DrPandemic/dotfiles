@@ -154,7 +154,7 @@ PanelWindow {
         }
 
         Module {
-            text: Stats.kb.text ? "⌨ " + Stats.kb.text : ""
+            text: [Stats.kb.text ? "⌨ " + Stats.kb.text : Stats.mice.length ? "🖱 " + Stats.mice[0].level + "%" : ""].concat(Stats.controllers.map(c => "🎮 " + c.level + "%")).filter(s => s).join("  ")
             onClicked: bar.run(Theme.bin + "keyboard-battery-chart")
             popup: Component {
                 KeyboardPopup {}
@@ -209,6 +209,14 @@ PanelWindow {
             color: Stats.sunTint.class === "error" ? Theme.red : Theme.fg
             dismissOnClick: false
             onClicked: bar.run(Theme.bin + "sun-tint", "toggle")
+        }
+
+        Module {
+            text: "\uf11b"
+            tooltip: Stats.dnd ? "Gaming mode on" : "Gaming mode off"
+            color: Stats.dnd ? Theme.yellow : Theme.fg
+            dismissOnClick: false
+            onClicked: bar.run(Theme.bin + "gaming-mode", "toggle")
         }
 
         Module {

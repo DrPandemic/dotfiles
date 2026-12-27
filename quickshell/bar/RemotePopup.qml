@@ -143,6 +143,54 @@ Item {
                         }
 
                         Text {
+                            visible: host.online && (host.info.fans ?? []).length > 0
+                            text: "Fans"
+                            color: Theme.dim
+                            font.family: Theme.font
+                            font.pixelSize: 12
+                        }
+
+                        Repeater {
+                            model: host.online ? (host.info.fans ?? []) : []
+
+                            Column {
+                                required property var modelData
+                                width: host.width
+                                spacing: 3
+
+                                Item {
+                                    width: parent.width
+                                    implicitHeight: 22
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.name
+                                        color: Theme.subtext
+                                        font.family: Theme.font
+                                        font.pixelSize: 13
+                                    }
+
+                                    Text {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.rpm + " RPM"
+                                        color: Theme.text
+                                        font.family: Theme.font
+                                        font.pixelSize: 13
+                                        font.features: { "tnum": 1 }
+                                    }
+                                }
+
+                                Sparkline {
+                                    width: parent.width
+                                    values: Stats.remoteFanHistory[host.info.host + "/" + modelData.name] ?? []
+                                    maxValue: 3000
+                                    lineColor: Theme.green
+                                }
+                            }
+                        }
+
+                        Text {
                             visible: host.online && (host.info.disks ?? []).length > 0
                             text: "Disk"
                             color: Theme.dim

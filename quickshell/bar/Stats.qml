@@ -32,6 +32,8 @@ Singleton {
     property bool updatesChecked: false
 
     property var kb: ({})
+    property var mice: []
+    property var controllers: []
     property var weather: ({})
 
     property string iface: ""
@@ -46,10 +48,12 @@ Singleton {
 
     property var remoteHosts: []
     property var remoteHistory: ({})
+    property var remoteFanHistory: ({})
 
     property string stopwatch: ""
     property var oats: ({})
     property var sunTint: ({})
+    property bool dnd: false
     property bool idleInhibited: false
 
     function parseJson(text, fallback) {
@@ -125,12 +129,18 @@ Singleton {
             return;
         remoteHosts = hosts;
         const history = Object.assign({}, remoteHistory);
+        const fanHistory = Object.assign({}, remoteFanHistory);
         for (const host of hosts) {
             if (!host.online)
                 continue;
             history[host.host] = (history[host.host] || []).concat([host.cpu]).slice(-60);
+            for (const fan of host.fans || []) {
+                const key = host.host + "/" + fan.name;
+                fanHistory[key] = (fanHistory[key] || []).concat([fan.rpm]).slice(-60);
+            }
         }
         remoteHistory = history;
+        remoteFanHistory = fanHistory;
     }
 
     // Only the open popup asks for remote data, so the bar never samples hosts
@@ -213,6 +223,18 @@ Singleton {
     }
 
     Poll {
+        interval: 300000
+        command: [Theme.bin + "mouse-battery"]
+        onOutput: text => root.mice = root.parseJson(text, root.mice)
+    }
+
+    Poll {
+        interval: 30000
+        command: [Theme.bin + "controller-battery"]
+        onOutput: text => root.controllers = root.parseJson(text, root.controllers)
+    }
+
+    Poll {
         interval: 3600000
         command: ["wttrbar", "--location", "Montreal", "--hide-conditions"]
         onOutput: text => root.weather = root.parseJson(text, root.weather)
@@ -261,6 +283,13 @@ Singleton {
     Stream {
         command: [Theme.bin + "sun-tint", "--timezone", "America/Montreal", "--intensity", "50", "--default", "on"]
         onLine: data => root.sunTint = root.parseJson(data, root.sunTint)
+    }
+
+    // hokum 0.1.3's --watch prints the initial state but never the changes.
+    Poll {
+        interval: 1000
+        command: ["hokum", "dnd", "--json"]
+        onOutput: text => root.dnd = root.parseJson(text, {dnd: root.dnd}).dnd
     }
 
     function refreshUpdates() {

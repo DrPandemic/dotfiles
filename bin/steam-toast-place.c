@@ -42,7 +42,10 @@ static const int OUTPUT_H = 1440;
 static const int BAR_H = 35; /* waybar is along the bottom of the output */
 static const int GAP = 10;   /* margin from the right edge and from the bar */
 
-/* What a toast looks like (Steam draws them 425x105). */
+/* Steam draws toast content 425 wide but can map the window narrower, clipping it. */
+static const int TOAST_W = 425;
+
+/* What an unnamed toast looks like. */
 static const int TOAST_MIN_W = 350, TOAST_MAX_W = 650;
 static const int TOAST_MIN_H = 80, TOAST_MAX_H = 350;
 static const int CORNER_RANGE = 300; /* "parked in the screen corner" */
@@ -276,13 +279,19 @@ static void reposition(Display *dpy, struct toast *toasts, int *n)
         }
         toasts[i].width = a.width;
         toasts[i].height = a.height;
+        if (a.width < TOAST_W) {
+            toasts[i].width = TOAST_W;
+            toasts[i].height = (a.height * TOAST_W + a.width / 2) / a.width;
+        }
         y_cursor -= toasts[i].height;
         int x = OUTPUT_X + OUTPUT_W - GAP - toasts[i].width;
         int y = y_cursor; /* OUTPUT_Y is 0, y_cursor is output-local */
-        if (a.x != x || a.y != y) {
-            XMoveWindow(dpy, toasts[i].w, x, y);
+        if (a.x != x || a.y != y || a.width != toasts[i].width ||
+            a.height != toasts[i].height) {
+            XMoveResizeWindow(dpy, toasts[i].w, x, y, toasts[i].width,
+                              toasts[i].height);
             logmsg("moved 0x%lx to %d,%d (%dx%d)", (unsigned long)toasts[i].w,
-                   x, y, a.width, a.height);
+                   x, y, toasts[i].width, toasts[i].height);
         }
         y_cursor -= GAP;
     }

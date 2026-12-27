@@ -1,0 +1,2 @@
+# Lets the seat user query paired Logitech devices over HID++, for bin/mouse-battery.
+SUBSYSTEM=="hidraw", DRIVERS=="logitech-hidpp-device", TAG+="uaccess"

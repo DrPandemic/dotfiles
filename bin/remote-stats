@@ -44,6 +44,7 @@ REMOTE_SCRIPT = <<~'SH'
   printf 'cpu2 %s\n' "$(read_cpu)"
   ps -eo pcpu=,comm= --sort=-pcpu 2>/dev/null | grep -vE '[[:space:]](ps|awk|head|sh|cut|df|grep|sleep|sed|tr)$' | head -n TOPCOUNT | while read -r pct name; do printf 'proc %s %s\n' "$pct" "$name"; done
   df -P -B1 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// { mount=$6; for (i=7;i<=NF;i++) mount=mount" "$i; if ($2+0 > 0 && mount !~ /^\/(boot|efi)/ && mount !~ /^\/var\/lib\/(incus\/devices|containers)\//) printf "disk %s %s %s\n", mount, $3, $2 }'
+  for f in /sys/class/hwmon/hwmon*/fan*_input; do [ -r "$f" ] || continue; rpm=$(cat "$f"); [ "$rpm" -gt 0 ] 2>/dev/null || continue; l="${f%_input}_label"; if [ -r "$l" ]; then name=$(cat "$l"); else name=$(basename "${f%_input}"); fi; printf "fan %s %s\n" "$rpm" "$name"; done
 SH
 
 LOCAL_HOSTNAMES = [Socket.gethostname, Socket.gethostname.split('.').first].uniq
@@ -89,6 +90,7 @@ def parse(host, text, top)
   fields = {}
   procs = []
   disks = []
+  fans = []
   cpu1 = cpu2 = nil
   text.to_s.each_line do |line|
     key, value = line.strip.split(' ', 2)
@@ -107,6 +109,9 @@ def parse(host, text, top)
     when 'proc'
       pct, name = value.split(' ', 2)
       procs << { name: name, cpu: pct.to_f }
+    when 'fan'
+      rpm, name = value.split(' ', 2)
+      fans << { name: name, rpm: rpm.to_i }
     when 'disk'
       *mount, used, total = value.split(' ')
       next if total.nil?
@@ -135,6 +140,7 @@ def parse(host, text, top)
     memtotal: total,
     memused: [used, 0].max,
     procs: procs.first(top),
+    fans: fans,
     # Fullest filesystem first.
     disks: disks.sort_by { |d| -d[:used].to_f / [d[:total], 1].max }
   }
