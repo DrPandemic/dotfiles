@@ -178,6 +178,8 @@ PanelWindow {
             text: Stats.online ? " " + Theme.bytes(Stats.rxRate + Stats.txRate, "B/s", 1) : "⚠ Disconnected"
             color: Stats.online ? Theme.fg : "crimson"
             widthSample: "\uf0c1 888kB/s"
+            dismissOnClick: false
+            onClicked: Stats.checkNetwork()
             popup: Component {
                 NetworkPopup {}
             }

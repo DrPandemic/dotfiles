@@ -45,6 +45,13 @@ Singleton {
     property var netHistory: []
     property var netPrev: null
     property var netProcs: []
+    property var netCheck: []
+    readonly property alias netChecking: netCheckProc.running
+    readonly property real packetLoss: {
+        const sum = key => netHistory.reduce((n, s) => n + s[key], 0);
+        const resent = sum("resent");
+        return resent > 0 ? 100 * resent / (sum("sent") + resent) : 0;
+    }
 
     property var remoteHosts: []
     property var remoteHistory: ({})
@@ -113,12 +120,13 @@ Singleton {
             return;
         const f = line.split(":")[1].trim().split(/\s+/).map(Number);
         const now = Date.now() / 1000;
-        const cur = { t: now, rx: f[0], tx: f[8] };
+        const [tcpKeys, tcp] = text.split("\n").filter(l => l.startsWith("Tcp:")).map(l => l.split(" "));
+        const cur = { t: now, rx: f[0], tx: f[8], sent: Number(tcp[tcpKeys.indexOf("OutSegs")]), resent: Number(tcp[tcpKeys.indexOf("RetransSegs")]) };
         const p = netPrev;
         if (p && p.t < now) {
             rxRate = Math.max(0, (cur.rx - p.rx) / (now - p.t));
             txRate = Math.max(0, (cur.tx - p.tx) / (now - p.t));
-            netHistory = netHistory.concat([{ rx: rxRate, tx: txRate }]).slice(-60);
+            netHistory = netHistory.concat([{ rx: rxRate, tx: txRate, sent: cur.sent - p.sent, resent: cur.resent - p.resent }]).slice(-60);
         }
         netPrev = cur;
     }
@@ -150,6 +158,10 @@ Singleton {
             remoteProc.running = true;
     }
 
+    function checkNetwork() {
+        netCheckProc.running = true;
+    }
+
     function parseRoute(text) {
         const docs = text.split("\n").filter(l => l !== "").map(l => parseJson(l, []));
         const route = (docs[0] || [])[0];
@@ -159,6 +171,7 @@ Singleton {
         if (route.dev !== iface) {
             netPrev = null;
             netHistory = [];
+            netCheck = [];
         }
         iface = route.dev;
         gateway = route.gateway || "";
@@ -248,13 +261,21 @@ Singleton {
 
     Poll {
         interval: 3000
-        command: ["cat", "/proc/net/dev"]
+        command: ["cat", "/proc/net/dev", "/proc/net/snmp"]
         onOutput: text => root.parseNetDev(text)
     }
 
     Stream {
         command: [Theme.bin + "net-procs"]
         onLine: data => root.netProcs = root.parseJson(data, root.netProcs)
+    }
+
+    Process {
+        id: netCheckProc
+        command: [Theme.bin + "net-check"]
+        stdout: StdioCollector {
+            onStreamFinished: root.netCheck = root.parseJson(text, [])
+        }
     }
 
     Process {

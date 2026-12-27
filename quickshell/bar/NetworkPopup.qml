@@ -43,6 +43,50 @@ Column {
         }
     }
 
+    Text {
+        text: "Packet loss " + Stats.packetLoss.toFixed(1) + "% (TCP resends, last 3 min)"
+        color: Stats.packetLoss >= 1 ? Theme.yellow : Theme.dim
+        font.family: Theme.font
+        font.pixelSize: 13
+    }
+
+    Text {
+        text: Stats.netChecking ? "Checking network quality…" : Stats.netCheck.length ? "Network quality" : "Click to check network quality"
+        color: Theme.dim
+        font.family: Theme.font
+        font.pixelSize: 12
+    }
+
+    Repeater {
+        model: ["Router", "Internet"]
+
+        Item {
+            required property string modelData
+
+            readonly property var result: Stats.netCheck.find(r => r.name === modelData) ?? null
+
+            width: root.width
+            implicitHeight: target.implicitHeight
+            opacity: Stats.netChecking ? 0.4 : 1
+
+            Text {
+                id: target
+                text: modelData + (result ? " " + result.host : "")
+                color: Theme.subtext
+                font.family: Theme.font
+                font.pixelSize: 13
+            }
+
+            Text {
+                anchors.right: parent.right
+                text: !result ? "—" : (result.avg === null ? "" : result.avg.toFixed(1) + " ±" + result.jitter.toFixed(1) + " ms  ") + Math.round(result.loss) + "% loss"
+                color: !result ? Theme.dim : result.loss >= 100 ? Theme.red : result.loss > 0 ? Theme.yellow : Theme.green
+                font.family: Theme.font
+                font.pixelSize: 13
+            }
+        }
+    }
+
     Canvas {
         id: chart
         width: parent.width
